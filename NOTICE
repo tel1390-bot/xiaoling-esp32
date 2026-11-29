@@ -1,0 +1,42 @@
+# NOTICE / 来源与归属说明
+
+This repository is a hardware port and product adaptation of the Xiaozhi / Xiaoling ESP32 voice firmware ecosystem.
+
+本仓库是“小聆 / 小智 AI ESP32 语音固件”的硬件移植与产品化适配版本，不是上游官方仓库。
+
+## 上游来源
+
+- 原始开源项目：78/xiaozhi-esp32
+  https://github.com/78/xiaozhi-esp32
+- 本仓库代码基线：在 78/xiaozhi-esp32 基础上扩展小聆平台能力的小聆 ESP32 固件
+- 本仓库：tel1390-bot/xiaoling-esp32
+  https://github.com/tel1390-bot/xiaoling-esp32
+
+## 原始版权
+
+MIT License
+
+Copyright (c) 2025 Shenzhen Xinzhi Future Technology Co., Ltd.
+Copyright (c) 2025 Project Contributors
+
+完整许可证文本见仓库根目录 `LICENSE`。
+
+## 本仓库的修改
+
+Copyright (c) 2026 tel1390-bot contributors
+
+主要修改范围：
+
+1. 新增 `xiaozhi-ai-baseboard-v1` 板型，适配 XIAOZHI AI BASEBOARD V1 + ESP32-S3-DevKitC-1 N16R8。
+2. 适配 ST7789 240×240 SPI 屏、INMP441 I2S 麦克风、MAX98357A I2S 功放和 GPIO0 BOOT 键。
+3. 重做 240×240 首页时间天气页与月历页，新增 44 px / 32 px 未压缩数字字体。
+4. 新增天气服务：区县级 IP 定位、丹阳回退、HTTP/HTTPS 双通道、失败重试。
+5. 调整 BOOT 交互：单击对话、双击切换日历，取消页面自动轮播与手动主题切换。
+6. 修复蓝牙配网 RAM 不足、字体压缩导致开机黑屏、OTA 结束首页空白等问题。
+7. 调整 Opus 编码复杂度和 RMS AGC，改善语音上行稳定性。
+
+## 声明
+
+- 本仓库与 78/xiaozhi-esp32、小聆 AI 官方团队无隶属关系。
+- 上游名称、商标和版权归各自权利人所有。
+- 二次分发请保留 `LICENSE` 中的原始版权声明，并保留本 NOTICE。
