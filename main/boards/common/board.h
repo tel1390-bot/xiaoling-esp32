@@ -58,6 +58,9 @@ class LvglImage;
 struct AudioInputTuning {
     // 进入 AFE/唤醒前对麦克风 PCM 的固定倍率；-1 表示沿用公共策略。
     int32_t mic_pcm_gain = -1;
+    // 唤醒支路（AFE 输出 → MicroWakeWord）的固定倍率；-1 表示不额外放大。
+    // 唤醒模型是在特定输入电平上训练的，和上行 ASR 的增益需求不同。
+    int32_t wake_pcm_gain = -1;
     // AFE 输出到 Opus 编码前的固定倍率；-1 表示沿用公共策略。
     int32_t uplink_pcm_gain = -1;
     // 上行轻量 AGC 的目标 RMS（16-bit 满刻度 32768）；0 表示公共默认。

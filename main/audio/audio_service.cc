@@ -214,7 +214,16 @@ void AudioService::Initialize(AudioCodec* codec) {
         CaptureUplinkPcmForTesting(data);
 #if CONFIG_USE_MICRO_WAKE_WORD
         if (IsWakeWordRunning()) {
-            QueueWakeFrame(data, wake_generation);
+            // 唤醒模型与 ASR 对输入电平的要求不同：只给唤醒支路副本单独补偿，
+            // 不影响上面的测试取样和后面的上行 ASR 编码。
+            const int32_t wake_gain = EffectiveWakePcmGain();
+            if (wake_gain > 1) {
+                std::vector<int16_t> wake_pcm(data);
+                AmplifyWakePcm(wake_pcm, wake_gain);
+                QueueWakeFrame(std::move(wake_pcm), wake_generation);
+            } else {
+                QueueWakeFrame(data, wake_generation);
+            }
         }
 #endif
         PushTaskToEncodeQueue(kAudioTaskTypeEncodeToOpusQueue, std::move(data));
@@ -361,9 +370,10 @@ void AudioService::Start() {
              static_cast<unsigned>(kAudioAlgorithmPriority),
 #endif
              static_cast<unsigned>(kAudioAfePriority));
-    ESP_LOGI(TAG, "音频输入增益: mic_pcm=%ld, uplink=%ld（板级调优生效）",
+    ESP_LOGI(TAG, "音频输入增益: mic_pcm=%ld, uplink=%ld, wake=%ld（板级调优生效）",
              static_cast<long>(EffectiveMicPcmGain()),
-             static_cast<long>(EffectiveUplinkPcmGain()));
+             static_cast<long>(EffectiveUplinkPcmGain()),
+             static_cast<long>(EffectiveWakePcmGain()));
 }
 
 // 系统级暂停（目前由 OTA 使用）：通知任务退出并清空队列；普通业务切换不调用。
@@ -497,19 +507,26 @@ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, in
 }
 
 // 运行时输入增益覆盖：串口 shell 实机对比用，不写入 NVS，重启后恢复板级默认。
-void AudioService::SetInputGainOverrides(int32_t mic_pcm_gain, int32_t uplink_pcm_gain) {
+void AudioService::SetInputGainOverrides(int32_t mic_pcm_gain, int32_t uplink_pcm_gain,
+                                         int32_t wake_pcm_gain) {
     const int32_t mic = std::clamp<int32_t>(mic_pcm_gain, -1, 8);
     const int32_t uplink = std::clamp<int32_t>(uplink_pcm_gain, -1, 8);
+    const int32_t wake = std::clamp<int32_t>(wake_pcm_gain, -1, 8);
     mic_gain_override_.store(mic);
     uplink_gain_override_.store(uplink);
-    ESP_LOGI(TAG, "输入增益覆盖: mic_pcm=%ld, uplink=%ld（-1 表示板级默认）",
-             static_cast<long>(mic), static_cast<long>(uplink));
+    wake_gain_override_.store(wake);
+    ESP_LOGI(TAG,
+             "输入增益覆盖: mic_pcm=%ld, uplink=%ld, wake=%ld（-1 表示板级默认）",
+             static_cast<long>(mic), static_cast<long>(uplink),
+             static_cast<long>(wake));
 }
 
 void AudioService::GetInputGainOverrides(int32_t& mic_pcm_gain,
-                                         int32_t& uplink_pcm_gain) const {
+                                         int32_t& uplink_pcm_gain,
+                                         int32_t& wake_pcm_gain) const {
     mic_pcm_gain = mic_gain_override_.load();
     uplink_pcm_gain = uplink_gain_override_.load();
+    wake_pcm_gain = wake_gain_override_.load();
 }
 
 int32_t AudioService::EffectiveMicPcmGain() const {
@@ -532,6 +549,15 @@ int32_t AudioService::EffectiveUplinkPcmGain() const {
     const AudioInputTuning tuning = Board::GetInstance().GetAudioInputTuning();
     if (tuning.uplink_pcm_gain >= 0) return tuning.uplink_pcm_gain;
     return UplinkGainConfig{}.fixed_gain;
+}
+
+int32_t AudioService::EffectiveWakePcmGain() const {
+    const int32_t override_value = wake_gain_override_.load();
+    if (override_value >= 0) return override_value;
+    const AudioInputTuning tuning = Board::GetInstance().GetAudioInputTuning();
+    if (tuning.wake_pcm_gain >= 0) return tuning.wake_pcm_gain;
+    // 默认不额外放大：公共策略下唤醒与上行共用同一路 AFE 输出。
+    return 1;
 }
 
 // 常驻采集入口：取各消费者所需的最小帧长读 ADC，再分别拼成测试、AFE、唤醒帧。// 处理器总是接收输入；wake_running 只决定是否向唤醒算法喂帧。

@@ -125,6 +125,7 @@ public:
     virtual AudioInputTuning GetAudioInputTuning() const override {
         AudioInputTuning tuning;
         tuning.mic_pcm_gain = AUDIO_MIC_PCM_GAIN;
+        tuning.wake_pcm_gain = AUDIO_WAKE_PCM_GAIN;
         tuning.uplink_pcm_gain = AUDIO_UPLINK_PCM_GAIN;
         tuning.uplink_agc_target_rms = AUDIO_UPLINK_AGC_TARGET_RMS;
         tuning.uplink_agc_max_gain = AUDIO_UPLINK_AGC_MAX;

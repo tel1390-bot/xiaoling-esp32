@@ -31,6 +31,14 @@
 #define AUDIO_UPLINK_AGC_MAX        4.0f
 #define AUDIO_UPLINK_AGC_MIN_RMS    200.0f
 
+/*
+ * 唤醒支路单独补偿：MicroWakeWord 模型（0.85 阈值 + 神经 VAD 双重判定）
+ * 是在旧链路“AFE 前 x5”的电平上训练/调参的；AFE 前改成 x1 后唤醒分数
+ * 掉了约 14 dB，导致唤醒成功率骤降。这里只给唤醒支路恢复 x5，
+ * 不影响上行 ASR 的增益。可串口 `test gain <mic> <uplink> <wake>` 调整。
+ */
+#define AUDIO_WAKE_PCM_GAIN         5
+
 // 麦克风和功放各用一组 I2S（Simplex），不是共用 BCLK/WS 的 Duplex 接法
 #define AUDIO_I2S_METHOD_SIMPLEX
 

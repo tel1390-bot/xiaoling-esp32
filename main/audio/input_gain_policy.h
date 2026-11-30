@@ -42,6 +42,30 @@ inline size_t AmplifyMicrophonePcm(std::vector<int16_t>& pcm, size_t channels,
     return clipped;
 }
 
+// 唤醒支路增益：唤醒模型对输入电平敏感，模型推理对整帧缩放不敏感；这里用
+// 整帧峰值限幅而不是逐点削波，避免把削波失真或爆音喂给唤醒模型。
+inline size_t AmplifyWakePcm(std::vector<int16_t>& pcm, int32_t gain) {
+    if (pcm.empty() || gain <= 1) return 0;
+    int32_t peak = 0;
+    for (const int16_t sample : pcm) {
+        const int32_t magnitude = sample < 0 ? -static_cast<int32_t>(sample) : sample;
+        if (magnitude > peak) peak = magnitude;
+    }
+    float effective = static_cast<float>(gain);
+    if (peak > 0) {
+        const float limit = 30000.0f / static_cast<float>(peak);
+        if (effective > limit) effective = std::max(1.0f, limit);
+    }
+    size_t clipped = 0;
+    for (int16_t& sample : pcm) {
+        const int32_t amplified = static_cast<int32_t>(std::lround(sample * effective));
+        if (amplified < INT16_MIN || amplified > INT16_MAX) ++clipped;
+        sample = static_cast<int16_t>(std::clamp(
+            amplified, static_cast<int32_t>(INT16_MIN), static_cast<int32_t>(INT16_MAX)));
+    }
+    return clipped;
+}
+
 // 上行增益：固定倍率 + 帧级 RMS 自适应补偿，并做峰值限幅。
 // 正常说话不应被推到硬削波，否则云端 ASR 会把削波失真当成音节识别错。
 // smoothed_gain 由调用方持有，避免实时编码与测试回放两个任务共享静态状态。

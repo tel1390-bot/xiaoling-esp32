@@ -90,18 +90,25 @@ INMP441 是数字麦克风，灵敏度较高（94 dB SPL 时约 -26 dBFS），�
 | 宏 | 值 | 含义 |
 | --- | --- | --- |
 | `AUDIO_MIC_PCM_GAIN` | 1 | 进入 AFE/唤醒前不放大 |
+| `AUDIO_WAKE_PCM_GAIN` | 5 | 只对唤醒支路补偿（MicroWakeWord 模型训练电平） |
 | `AUDIO_UPLINK_PCM_GAIN` | 1 | AFE 输出到 Opus 的固定增益 |
 | `AUDIO_UPLINK_AGC_TARGET_RMS` | 3000 | 轻量 AGC 目标 ≈ -20.7 dBFS |
 | `AUDIO_UPLINK_AGC_MAX` | 4 | 安静/离得远时最多再补 12 dB |
 | `AUDIO_UPLINK_AGC_MIN_RMS` | 200 | 低于该 RMS 视为底噪，不再提升 |
 
+唤醒支路与上行 ASR 的增益需求不同：MicroWakeWord 模型（0.85 阈值 + 神经 VAD
+双重判定）是在旧链路“AFE 前 ×5”的电平上训练的，因此唤醒副本单独恢复 ×5；
+它不会影响上行 ASR。若唤醒仍然偏难、或误唤醒偏多，可以调整
+`AUDIO_WAKE_PCM_GAIN`（3~8）。
+
 串口 shell 可运行时对比（不写 NVS，重启恢复板级默认）：
 
 ```text
-test gain              # 查看覆盖值与实际生效值
-test gain 1 1          # 恢复板级默认
-test gain 1 2          # 上行更激进，适合安静环境/离得远
-test gain 2 2
+test gain              # 查看覆盖值与实际生效值（mic/uplink/wake）
+test gain 1 1 5        # 恢复板级默认
+test gain 1 2 5        # 上行更激进，适合安静环境/离得远
+test gain 1 1 8        # 唤醒更激进（唤醒仍偏难时）
+test gain 1 1 3        # 唤醒更容易误触发时
 ```
 
 `test audio start` / `test audio stop` 会录制 10 秒 AFE 输出并做 A/B 回放
