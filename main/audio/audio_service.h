@@ -163,6 +163,12 @@ public:
     bool IsLocalEncodingBenchmark() const { return local_encoding_benchmark_.load(); }
     std::unique_ptr<AudioStreamPacket> PopOpusPacket();
     void EnableAudioTesting(bool enable);
+    // 运行时调整麦克风前置/上行固定增益；-1 表示恢复板级或公共默认。
+    // 串口 shell 的 `test gain <mic> <uplink>` 用它做实机对比。
+    void SetInputGainOverrides(int32_t mic_pcm_gain, int32_t uplink_pcm_gain);
+    void GetInputGainOverrides(int32_t& mic_pcm_gain, int32_t& uplink_pcm_gain) const;
+    int32_t EffectiveMicPcmGain() const;
+    int32_t EffectiveUplinkPcmGain() const;
 
     // ===== 5. 下行解码与播放 =====
     // 服务端 Opus 走解码队列，本地播放器 PCM 直接走播放队列。
@@ -328,6 +334,11 @@ private:
     std::atomic_bool service_stopped_{true};
     // 硬件支持时默认打开，可由会话策略切换。
     bool aec_enabled_ = false;
+    // 串口 shell 的运行时增益覆盖；-1 表示使用板级/公共默认。
+    std::atomic<int32_t> mic_gain_override_{-1};
+    std::atomic<int32_t> uplink_gain_override_{-1};
+    // 上行 AGC 的平滑状态（只由 Opus 编码任务读写）。
+    float uplink_agc_state_ = 1.0f;
 
     // ===== 8. 回调、上报和电源状态 =====
     AudioServiceCallbacks callbacks_;

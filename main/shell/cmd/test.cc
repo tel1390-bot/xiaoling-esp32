@@ -6,6 +6,7 @@
 #include "xiaoling/session/voice_session_epoch.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -21,7 +22,8 @@ void PrintUsage() {
         "  test audio_stress <start|stop>\n"
         "  test wake <wake_word>\n"
         "  test tts_url <http_url>\n"
-        "  test tts_text <text>\n");
+        "  test tts_text <text>\n"
+        "  test gain [mic] [uplink]  (-1 恢复默认，范围 -1..8)\n");
 }
 
 void QueueTtsTestUrl(Application& app, std::string url, uint32_t generation) {
@@ -95,6 +97,36 @@ int HandleTestCommand(int argc, char** argv) {
             return 1;
         }
         std::printf("TTS text request sent\n");
+        return 0;
+    }
+
+    if (std::strcmp(argv[1], "gain") == 0) {
+        auto& audio = Application::GetInstance().GetAudioService();
+        if (argc == 2) {
+            int32_t mic_override = -1;
+            int32_t uplink_override = -1;
+            audio.GetInputGainOverrides(mic_override, uplink_override);
+            std::printf(
+                "mic_pcm_gain override=%ld effective=%ld, "
+                "uplink_pcm_gain override=%ld effective=%ld\n",
+                static_cast<long>(mic_override),
+                static_cast<long>(audio.EffectiveMicPcmGain()),
+                static_cast<long>(uplink_override),
+                static_cast<long>(audio.EffectiveUplinkPcmGain()));
+            return 0;
+        }
+        if (argc != 4) {
+            PrintUsage();
+            return 1;
+        }
+        const int mic = std::atoi(argv[2]);
+        const int uplink = std::atoi(argv[3]);
+        if (mic < -1 || mic > 8 || uplink < -1 || uplink > 8) {
+            std::printf("gain range is -1..8 (-1 = board default)\n");
+            return 1;
+        }
+        audio.SetInputGainOverrides(mic, uplink);
+        std::printf("mic_pcm_gain=%d, uplink_pcm_gain=%d\n", mic, uplink);
         return 0;
     }
 

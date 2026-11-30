@@ -80,6 +80,35 @@ idf.py -p <串口> flash monitor
 
 双击间隔约 0.4 秒；两次太慢会被识别成两次单击。主题只按时间自动切换，不再提供手动切主题按键。
 
+## 音频输入增益与识别率调优（v1.0.1 起）
+
+INMP441 是数字麦克风，灵敏度较高（94 dB SPL 时约 -26 dBFS），公共增益策略
+（进入 AFE 前 ×5、上行固定 ×3）会把正常距离说的话推入硬削波，云端 ASR 会把
+削波失真当音节识别错，表现就是“听不清 / 总听错”。本板型已在 `config.h` 中
+按麦克风重新标定：
+
+| 宏 | 值 | 含义 |
+| --- | --- | --- |
+| `AUDIO_MIC_PCM_GAIN` | 1 | 进入 AFE/唤醒前不放大 |
+| `AUDIO_UPLINK_PCM_GAIN` | 1 | AFE 输出到 Opus 的固定增益 |
+| `AUDIO_UPLINK_AGC_TARGET_RMS` | 3000 | 轻量 AGC 目标 ≈ -20.7 dBFS |
+| `AUDIO_UPLINK_AGC_MAX` | 4 | 安静/离得远时最多再补 12 dB |
+| `AUDIO_UPLINK_AGC_MIN_RMS` | 200 | 低于该 RMS 视为底噪，不再提升 |
+
+串口 shell 可运行时对比（不写 NVS，重启恢复板级默认）：
+
+```text
+test gain              # 查看覆盖值与实际生效值
+test gain 1 1          # 恢复板级默认
+test gain 1 2          # 上行更激进，适合安静环境/离得远
+test gain 2 2
+```
+
+`test audio start` / `test audio stop` 会录制 10 秒 AFE 输出并做 A/B 回放
+（原始 PCM → 双提示音 → 上行增益 + 16 kbps Opus），同时打印 ADC 的
+peak/DC/RMS、采集覆盖率、削波比例和 AFE 帧电平分位值，可用来判断麦克风采集
+是否正常、增益是否合适。
+
 ## 首次上电检查
 
 1. 屏幕方向：若显示上下颠倒，把 `config.h` 中 `DISPLAY_MIRROR_X` 和 `DISPLAY_MIRROR_Y`

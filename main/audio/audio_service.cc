@@ -36,6 +36,31 @@
 
 #define TAG "AudioService"
 
+namespace {
+
+// 把板级调优（含串口 shell 的运行时覆盖）转换成上行 AGC 的实际参数。
+UplinkGainConfig BuildUplinkGainConfig(const AudioInputTuning& tuning,
+                                       int32_t uplink_gain_override) {
+    UplinkGainConfig config;
+    if (uplink_gain_override >= 0) {
+        config.fixed_gain = uplink_gain_override;
+    } else if (tuning.uplink_pcm_gain >= 0) {
+        config.fixed_gain = tuning.uplink_pcm_gain;
+    }
+    if (tuning.uplink_agc_target_rms > 0.0f) {
+        config.target_rms = tuning.uplink_agc_target_rms;
+    }
+    if (tuning.uplink_agc_max_gain > 0.0f) {
+        config.max_gain = tuning.uplink_agc_max_gain;
+    }
+    if (tuning.uplink_agc_min_rms > 0.0f) {
+        config.min_rms = tuning.uplink_agc_min_rms;
+    }
+    return config;
+}
+
+}  // namespace
+
 /*
  * 阅读顺序：Initialize/Start -> AudioInputTask -> AudioProcessor::OnOutput
  * -> PushTaskToEncodeQueue -> OpusCodecTask -> PopOpusPacket。
@@ -336,6 +361,9 @@ void AudioService::Start() {
              static_cast<unsigned>(kAudioAlgorithmPriority),
 #endif
              static_cast<unsigned>(kAudioAfePriority));
+    ESP_LOGI(TAG, "音频输入增益: mic_pcm=%ld, uplink=%ld（板级调优生效）",
+             static_cast<long>(EffectiveMicPcmGain()),
+             static_cast<long>(EffectiveUplinkPcmGain()));
 }
 
 // 系统级暂停（目前由 OTA 使用）：通知任务退出并清空队列；普通业务切换不调用。
@@ -445,14 +473,8 @@ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, in
         }
     }
 
-    // 唤醒与 AFE 分流前按输入能力选增益，不放大 AEC 的参考声道。
-#if CONFIG_IDF_TARGET_ESP32S3
-    constexpr bool kEsp32S3 = true;
-#else
-    constexpr bool kEsp32S3 = false;
-#endif
-    const int32_t mic_pcm_gain = SelectMicrophonePcmGain(
-        kEsp32S3, codec_->input_reference());
+    // 唤醒与 AFE 分流前按板级调优/公共策略选增益，不放大 AEC 的参考声道。
+    const int32_t mic_pcm_gain = EffectiveMicPcmGain();
     const size_t input_channels = codec_->input_channels();
     const size_t clipped = AmplifyMicrophonePcm(data, input_channels,
                                                  codec_->input_reference(), mic_pcm_gain);
@@ -474,8 +496,45 @@ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, in
     return true;
 }
 
-// 常驻采集入口：取各消费者所需的最小帧长读 ADC，再分别拼成测试、AFE、唤醒帧。
-// 处理器总是接收输入；wake_running 只决定是否向唤醒算法喂帧。
+// 运行时输入增益覆盖：串口 shell 实机对比用，不写入 NVS，重启后恢复板级默认。
+void AudioService::SetInputGainOverrides(int32_t mic_pcm_gain, int32_t uplink_pcm_gain) {
+    const int32_t mic = std::clamp<int32_t>(mic_pcm_gain, -1, 8);
+    const int32_t uplink = std::clamp<int32_t>(uplink_pcm_gain, -1, 8);
+    mic_gain_override_.store(mic);
+    uplink_gain_override_.store(uplink);
+    ESP_LOGI(TAG, "输入增益覆盖: mic_pcm=%ld, uplink=%ld（-1 表示板级默认）",
+             static_cast<long>(mic), static_cast<long>(uplink));
+}
+
+void AudioService::GetInputGainOverrides(int32_t& mic_pcm_gain,
+                                         int32_t& uplink_pcm_gain) const {
+    mic_pcm_gain = mic_gain_override_.load();
+    uplink_pcm_gain = uplink_gain_override_.load();
+}
+
+int32_t AudioService::EffectiveMicPcmGain() const {
+    const int32_t override_value = mic_gain_override_.load();
+    if (override_value >= 0) return override_value;
+    const AudioInputTuning tuning = Board::GetInstance().GetAudioInputTuning();
+    if (tuning.mic_pcm_gain >= 0) return tuning.mic_pcm_gain;
+#if CONFIG_IDF_TARGET_ESP32S3
+    constexpr bool kEsp32S3 = true;
+#else
+    constexpr bool kEsp32S3 = false;
+#endif
+    return SelectMicrophonePcmGain(kEsp32S3,
+                                   codec_ != nullptr && codec_->input_reference());
+}
+
+int32_t AudioService::EffectiveUplinkPcmGain() const {
+    const int32_t override_value = uplink_gain_override_.load();
+    if (override_value >= 0) return override_value;
+    const AudioInputTuning tuning = Board::GetInstance().GetAudioInputTuning();
+    if (tuning.uplink_pcm_gain >= 0) return tuning.uplink_pcm_gain;
+    return UplinkGainConfig{}.fixed_gain;
+}
+
+// 常驻采集入口：取各消费者所需的最小帧长读 ADC，再分别拼成测试、AFE、唤醒帧。// 处理器总是接收输入；wake_running 只决定是否向唤醒算法喂帧。
 void AudioService::AudioInputTask() {
 #if !CONFIG_USE_MICRO_WAKE_WORD
     std::vector<int16_t> wake_pending;
@@ -987,10 +1046,15 @@ void AudioService::OpusCodecTask() {
             packet->frame_duration = OPUS_FRAME_DURATION_MS;
             packet->sample_rate = 16000;
             const int64_t encoding_started_us = esp_timer_get_time();
+            const UplinkGainConfig uplink_config = BuildUplinkGainConfig(
+                Board::GetInstance().GetAudioInputTuning(),
+                uplink_gain_override_.load());
+            const int32_t uplink_gain = uplink_config.fixed_gain;
             if (task->type == kAudioTaskTypeEncodeToOpusQueue) {
                 // 这里只修改编码队列持有的单声道副本，唤醒/AFE 输入不受影响。
                 gain_samples += task->pcm.size();
-                gain_clipped_samples += AmplifyUplinkPcm(task->pcm);
+                gain_clipped_samples += AmplifyUplinkPcm(task->pcm, uplink_config,
+                                                         uplink_agc_state_);
             }
 #ifdef CONFIG_LSPLATFORM
             const bool raw_uplink = task->type == kAudioTaskTypeEncodeToOpusQueue &&
@@ -1026,7 +1090,7 @@ void AudioService::OpusCodecTask() {
                          (produced - previous_produced) / seconds, encoded / seconds,
                          static_cast<unsigned long>(dropped - previous_dropped),
                          encoded ? encoding_us / (encoded * 1000.0) : 0.0,
-                         static_cast<long>(kUplinkPcmGain),
+                         static_cast<long>(uplink_gain),
                          static_cast<unsigned>(gain_clipped_samples),
                          static_cast<unsigned>(gain_samples));
                 stats_started_us = stats_now_us;
@@ -1728,6 +1792,10 @@ void AudioService::PrepareAudioTestingPlayback() {
         size_t opus_packet_count = 0;
         size_t opus_payload_bytes = 0;
         size_t uplink_clipped_samples = 0;
+        // 与实时编码使用同一套板级增益配置，便于 A/B 对比。
+        const UplinkGainConfig testing_uplink_config = BuildUplinkGainConfig(
+            Board::GetInstance().GetAudioInputTuning(),
+            uplink_gain_override_.load());
         {
             std::lock_guard<std::mutex> lock(audio_testing_pcm_mutex_);
             auto log_input = [](const char* label, const TestingInputStats& stats) {
@@ -1831,6 +1899,8 @@ void AudioService::PrepareAudioTestingPlayback() {
             // 使用独立状态但完全相同参数的编码器进行本地 Opus 往返。
             std::vector<int16_t> opus_roundtrip_pcm;
             opus_roundtrip_pcm.reserve(comparable_samples);
+            // 测试回放使用独立的 AGC 平滑状态，不干扰实时编码。
+            float testing_agc_state = 1.0f;
             if (pcm_ready && audio_testing_encoder_ != nullptr) {
                 audio_testing_encoder_->ResetState();
                 OpusDecoderWrapper testing_decoder(
@@ -1845,7 +1915,9 @@ void AudioService::PrepareAudioTestingPlayback() {
                         audio_testing_pcm_buffer_.begin() + offset,
                         audio_testing_pcm_buffer_.begin() + offset +
                             kOpusFrameSamples);
-                    uplink_clipped_samples += AmplifyUplinkPcm(frame);
+                    uplink_clipped_samples += AmplifyUplinkPcm(frame,
+                                                               testing_uplink_config,
+                                                               testing_agc_state);
                     std::vector<uint8_t> opus_payload;
                     if (!audio_testing_encoder_->Encode(
                             std::move(frame), opus_payload)) {
@@ -1923,7 +1995,7 @@ void AudioService::PrepareAudioTestingPlayback() {
                  static_cast<unsigned>(opus_packet_count),
                  static_cast<unsigned>(opus_payload_bytes),
                  static_cast<unsigned>(playback_tasks.size()),
-                 static_cast<long>(kUplinkPcmGain),
+                 static_cast<long>(testing_uplink_config.fixed_gain),
                  static_cast<unsigned>(uplink_clipped_samples));
         if (clipped_samples > 0) {
             ESP_LOGW(TAG,
@@ -1932,7 +2004,7 @@ void AudioService::PrepareAudioTestingPlayback() {
         if (comparable_samples > 0 && opus_packet_count > 0) {
             ESP_LOGI(TAG,
                      "音频测试回放顺序: AFE/AEC PCM -> 双提示音 -> PCM x%ld 后 16kbps Opus",
-                     static_cast<long>(kUplinkPcmGain));
+                     static_cast<long>(testing_uplink_config.fixed_gain));
         }
 
         {

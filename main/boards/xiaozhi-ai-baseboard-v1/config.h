@@ -18,6 +18,19 @@
 #define AUDIO_INPUT_SAMPLE_RATE  16000
 #define AUDIO_OUTPUT_SAMPLE_RATE 16000
 
+/*
+ * INMP441 是数字麦克风，94 dB SPL 时约 -26 dBFS，灵敏度远高于模拟 codec，
+ * 公共策略里的 x5 前置增益 + x3 上行增益会把正常距离说话推到硬削波，
+ * 云端 ASR 会把削波失真当成音节识别错。这里改用：AFE 前 x1，上行 x1，
+ * 只保留轻量自适应补偿，正常说话约 -20 dBFS RMS。
+ * 可在串口 shell 用 `test gain <mic> <uplink>` 临时调整验证。
+ */
+#define AUDIO_MIC_PCM_GAIN          1
+#define AUDIO_UPLINK_PCM_GAIN       1
+#define AUDIO_UPLINK_AGC_TARGET_RMS 3000.0f
+#define AUDIO_UPLINK_AGC_MAX        4.0f
+#define AUDIO_UPLINK_AGC_MIN_RMS    200.0f
+
 // 麦克风和功放各用一组 I2S（Simplex），不是共用 BCLK/WS 的 Duplex 接法
 #define AUDIO_I2S_METHOD_SIMPLEX
 

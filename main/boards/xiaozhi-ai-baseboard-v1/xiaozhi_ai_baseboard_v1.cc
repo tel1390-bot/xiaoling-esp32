@@ -121,6 +121,17 @@ public:
         return &audio_codec;
     }
 
+    // INMP441 灵敏度高，不能套用公共的 x5/x3 增益；按本板麦克风重新标定。
+    virtual AudioInputTuning GetAudioInputTuning() const override {
+        AudioInputTuning tuning;
+        tuning.mic_pcm_gain = AUDIO_MIC_PCM_GAIN;
+        tuning.uplink_pcm_gain = AUDIO_UPLINK_PCM_GAIN;
+        tuning.uplink_agc_target_rms = AUDIO_UPLINK_AGC_TARGET_RMS;
+        tuning.uplink_agc_max_gain = AUDIO_UPLINK_AGC_MAX;
+        tuning.uplink_agc_min_rms = AUDIO_UPLINK_AGC_MIN_RMS;
+        return tuning;
+    }
+
     virtual Display* GetDisplay() override {
         return display_;
     }

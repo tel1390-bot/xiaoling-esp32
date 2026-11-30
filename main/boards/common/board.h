@@ -9,6 +9,7 @@
 #include <functional>
 #include <network_interface.h>
 #include <driver/gpio.h>
+#include <cstdint>
 #include <memory>
 
 #include "led/led.h"
@@ -51,6 +52,22 @@ class AudioCodec;
 class Display;
 class McpServer;
 class LvglImage;
+
+// 板级音频输入调优：不同麦克风的灵敏度、供电和安装位置差异很大，由此让
+// 具体板型覆盖公共增益策略，避免把正常说话推到削波而降低云端识别率。
+struct AudioInputTuning {
+    // 进入 AFE/唤醒前对麦克风 PCM 的固定倍率；-1 表示沿用公共策略。
+    int32_t mic_pcm_gain = -1;
+    // AFE 输出到 Opus 编码前的固定倍率；-1 表示沿用公共策略。
+    int32_t uplink_pcm_gain = -1;
+    // 上行轻量 AGC 的目标 RMS（16-bit 满刻度 32768）；0 表示公共默认。
+    float uplink_agc_target_rms = 0.0f;
+    // AGC 允许的最大补偿倍率；0 表示公共默认。
+    float uplink_agc_max_gain = 0.0f;
+    // AGC 噪声门限 RMS；0 表示公共默认。
+    float uplink_agc_min_rms = 0.0f;
+};
+
 class Board {
 private:
     Board(const Board&) = delete; // 禁用拷贝构造函数
@@ -75,6 +92,8 @@ public:
     virtual Backlight* GetBacklight() { return nullptr; }
     virtual Led* GetLed();
     virtual AudioCodec* GetAudioCodec() = 0;
+    // 板级音频输入调优，默认沿用公共策略。
+    virtual AudioInputTuning GetAudioInputTuning() const { return {}; }
     // 未提供配置的版型不启用 SPI SD 卡服务。
     virtual const SdSpiCardConfig* GetSdCardConfig() { return nullptr; }
     // TF 卡与 LCD 共用 SPI 总线的版型应返回 true，让播放器避开显示任务所在核心。
